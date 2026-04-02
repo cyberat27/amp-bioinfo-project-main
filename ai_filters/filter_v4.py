@@ -55,7 +55,7 @@ def custom_filter(df):
     mask_tox = df[tox_col] <= 0.2
     
     # 序列长度在 10-50 之间
-    mask_length = df['sequence'].apply(len).between(10, 50)
+    mask_length = df['Sequence'].apply(len).between(10, 50)
     
     # 5. 高级筛选条件
     # 疏水性分析：计算疏水性氨基酸比例
@@ -66,7 +66,7 @@ def custom_filter(df):
         hydrophobic_count = sum(1 for aa in seq if aa in hydrophobic_aa)
         return hydrophobic_count / len(seq) if len(seq) > 0 else 0
     
-    hydrophobic_ratio = df['sequence'].apply(calc_hydrophobic_ratio)
+    hydrophobic_ratio = df['Sequence'].apply(calc_hydrophobic_ratio)
     mask_hydrophobic = hydrophobic_ratio.between(0.3, 0.7)  # 适度疏水性
     
     # 净电荷计算：碱性氨基酸为正，酸性氨基酸为负
@@ -80,7 +80,7 @@ def custom_filter(df):
         acidic_count = sum(1 for aa in seq if aa in acidic_aa)
         return basic_count - acidic_count
     
-    net_charge = df['sequence'].apply(calc_net_charge)
+    net_charge = df['Sequence'].apply(calc_net_charge)
     mask_charge = net_charge.between(2, 8)  # 适度正电荷
     
     # 6. 综合筛选
@@ -95,7 +95,7 @@ def custom_filter(df):
     # 7. 添加计算列
     result_df['hydrophobic_ratio'] = hydrophobic_ratio
     result_df['net_charge'] = net_charge
-    result_df['length'] = df['sequence'].apply(len)
+    result_df['length'] = df['Sequence'].apply(len)
     
     # 8. 计算综合评分
     # 活性分数权重最高，毒性分数负权重

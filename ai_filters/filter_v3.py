@@ -9,6 +9,7 @@ def custom_filter(df):
     """
     
     # 检查是否有历史数据来推断当前轮次
+    df.columns = [c.upper() for c in df.columns]
     if 'iteration' in df.columns:
         current_iter = df['iteration'].max() + 1
     else:
