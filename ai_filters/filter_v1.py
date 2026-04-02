@@ -1,74 +1,82 @@
-"""
-filter_v1.py - 序列长度筛选器
-功能：只保留序列长度大于等于10的氨基酸多肽
-"""
-
 import pandas as pd
+import numpy as np
 from typing import Dict, Any
 
 def custom_filter(df: pd.DataFrame) -> pd.DataFrame:
     """
-    自定义过滤函数：筛选序列长度大于等于10的氨基酸多肽
-    
-    参数:
-    df: 包含序列数据的DataFrame，必须包含'sequence'列
-    
-    返回:
-    过滤后的DataFrame
+    第一版过滤脚本：从低活性序列中筛选有潜力的序列
+    策略：多特征综合评分 + 模式识别
     """
-    # 检查必要的列是否存在
-    if 'sequence' not in df.columns:
-        raise ValueError("DataFrame必须包含'sequence'列")
+    if len(df) == 0:
+        return df
     
-    # 计算序列长度
-    df['sequence_length'] = df['sequence'].apply(len)
+    # 创建副本避免修改原数据
+    filtered_df = df.copy()
     
-    # 筛选长度大于等于10的序列
-    filtered_df = df[df['sequence_length'] >= 10].copy()
+    # 基础筛选条件（相对宽松，因为初始活性低）
+    # 1. 活性至少大于0.02（比上一轮稍高）
+    # 2. 毒性控制在一定范围内
+    # 3. 合理的物理化学特征
     
-    # 可选：移除临时添加的列
-    filtered_df = filtered_df.drop(columns=['sequence_length'], errors='ignore')
+    mask = (
+        (filtered_df['activity'] > 0.02) &
+        (filtered_df['toxicity'] < 0.25) &
+        (filtered_df['length'] >= 12) & (filtered_df['length'] <= 45) &
+        (filtered_df['hydrophobicity'] >= 0.3) & (filtered_df['hydrophobicity'] <= 0.7)
+    )
     
-    # 输出筛选统计信息
-    original_count = len(df)
-    filtered_count = len(filtered_df)
-    removed_count = original_count - filtered_count
+    filtered_df = filtered_df[mask].copy()
     
-    print(f"序列长度筛选报告:")
-    print(f"原始序列数量: {original_count}")
-    print(f"筛选后序列数量: {filtered_count}")
-    print(f"移除序列数量: {removed_count}")
-    print(f"移除比例: {removed_count/original_count*100:.2f}%")
+    if len(filtered_df) == 0:
+        return filtered_df
     
-    # 显示被移除序列的长度分布（如果有被移除的）
-    if removed_count > 0:
-        removed_df = df[df['sequence_length'] < 10]
-        print(f"\n被移除序列的长度分布:")
-        print(removed_df['sequence_length'].value_counts().sort_index())
+    # 计算综合潜力评分
+    # 活性权重最高，毒性负权重，其他特征适当考虑
+    filtered_df['potential_score'] = (
+        filtered_df['activity'] * 0.8 -  # 活性最重要
+        filtered_df['toxicity'] * 0.4 +   # 毒性惩罚
+        (1 - abs(filtered_df['hydrophobicity'] - 0.5)) * 0.1 +  # 适中疏水性
+        np.clip(filtered_df['net_charge'], -3, 5) * 0.05  # 适当电荷
+    )
+    
+    # 识别序列模式：计算氨基酸组成特征
+    def analyze_aa_pattern(seq):
+        """分析氨基酸模式"""
+        if pd.isna(seq):
+            return 0
+        seq = str(seq)
+        # 计算带正电氨基酸比例（Lys, Arg, His）
+        pos_charged = sum(1 for aa in seq if aa in 'KRH')
+        # 计算疏水性氨基酸比例（A, V, L, I, F, W, M）
+        hydrophobic = sum(1 for aa in seq if aa in 'AVLIFWM')
+        # 计算半胱氨酸比例（可能形成二硫键）
+        cysteine = seq.count('C')
+        
+        return pos_charged/len(seq) * 0.3 + hydrophobic/len(seq) * 0.2 + min(cysteine, 3)/len(seq) * 0.1
+    
+    filtered_df['pattern_score'] = filtered_df['sequence'].apply(analyze_aa_pattern)
+    
+    # 最终评分：潜力评分 + 模式评分
+    filtered_df['final_score'] = filtered_df['potential_score'] + filtered_df['pattern_score'] * 0.3
+    
+    # 按最终评分排序
+    filtered_df = filtered_df.sort_values('final_score', ascending=False)
+    
+    # 输出统计信息
+    print("=== 第一版过滤结果 ===")
+    print(f"输入序列数: {len(df)}")
+    print(f"过滤后序列数: {len(filtered_df)}")
+    print(f"最高活性: {filtered_df['activity'].max() if len(filtered_df) > 0 else 0:.4f}")
+    print(f"最高毒性: {filtered_df['toxicity'].max() if len(filtered_df) > 0 else 0:.4f}")
+    print(f"最高综合评分: {filtered_df['final_score'].max() if len(filtered_df) > 0 else 0:.4f}")
+    
+    # 如果有序列，输出前3个最佳序列的特征
+    if len(filtered_df) > 0:
+        print("\n最佳序列特征:")
+        for i in range(min(3, len(filtered_df))):
+            seq_info = filtered_df.iloc[i]
+            print(f"序列 {i+1}: {seq_info['sequence'][:20]}...")
+            print(f"  活性: {seq_info['activity']:.4f}, 毒性: {seq_info['toxicity']:.4f}")
+            print(f"  长度: {seq_info['length']}, 疏水性: {seq_info['hydrophobicity']:.3f}")
     
     return filtered_df
-
-# 测试函数（当直接运行脚本时执行）
-if __name__ == "__main__":
-    # 创建测试数据
-    test_data = {
-        'sequence': [
-            'ACDEFGHIK',  # 长度9，会被移除
-            'ACDEFGHIKL',  # 长度10，会保留
-            'ACDEFGHIKLMNOPQRST',  # 长度18，会保留
-            'ACDEF',  # 长度5，会被移除
-            'ACDEFGHIKLMNOPQRSTUVWXYZ',  # 长度24，会保留
-        ],
-        'score': [0.8, 0.9, 0.95, 0.7, 0.92]
-    }
-    
-    test_df = pd.DataFrame(test_data)
-    print("测试数据:")
-    print(test_df)
-    print("\n" + "="*50 + "\n")
-    
-    # 应用筛选
-    result_df = custom_filter(test_df)
-    
-    print("\n筛选结果:")
-    print(result_df)
